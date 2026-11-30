@@ -9,7 +9,6 @@ const MAX_FP = 5;                // forgotten-fingerprint requests allowed
 const MAX_ABS = 31;              // longest absence (working days) accepted in one record
 const KINDS = ['حضور', 'انصراف'];   // movement types
 const DAYS_OFF = [5, 6];         // Friday, Saturday
-const ROW = 40;                  // time-wheel row height in px (matches the CSS)
 const SWIPE_RATIO = 0.45;        // share of a row's width to swipe before it is deleted
 const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 const icon = body => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">${body}</svg>`;
@@ -20,8 +19,8 @@ const CHEVRON_ICON = icon('<path d="M6 9l6 6 6-6"/>');
 // ===== State =====
 let entries = [];                // [{type: 'delay' | 'early', date: 'yyyy/mm/dd', minutes, start: 'HH:MM', end: 'HH:MM'} | {type: 'fp', date, kind, minutes: 0} | {type: 'abs', date, end, days, minutes: 0}]
 let resetTimer = null;
+let errorTimer = null;
 let calTarget = null, viewY = 0, viewM = 0;   // date popup
-let clockTarget = null;                       // time popup
 let drag = null, removing = false;            // row swipe
 
 // ===== Helpers =====
@@ -52,42 +51,97 @@ const absenceEnd = (start, n) => {
     return fmtDate(d);
 };
 
-// Times are stored as 24h "HH:MM"; the dial is a plain 12-hour clock without AM/PM letters.
-// Working-day convention: dial hours 7-11 are morning, 12 is noon, 1-6 are afternoon.
+// Stored times and the native picker use 24-hour "HH:MM".
 const toMin = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
-const to24 = h => (h >= 7 ? h : h + 12);   // dial hour (1-12) -> 24h hour
-const fmt12 = min => `${pad(Math.floor(min / 60) % 12 || 12)}:${pad(min % 60)}`;
-const readTime = id => {
-    const v = $(id).dataset.min;
-    return v === undefined ? null : Number(v);
-};
+const fmt12 = min => `${Math.floor(min / 60) % 12 || 12}:${pad(min % 60)}`;
 const clearField = id => {
     const el = $(id);
     el.value = '';
-    delete el.dataset.min;
     el.parentElement.classList.remove('filled');
 };
 
 // ===== Rendering =====
-// Clears the calculator fields and results (used on startup and after any deletion)
-function clearTimeCalc() {
-    const mode = $('calc-mode');
-    if (mode) mode.value = '';
-    if ($('calc-in')) clearField('calc-in');
-    if ($('calc-out')) $('calc-out').innerText = '00:00';
+const CALC_MODES = {
+    late: {
+        type: 'delay',
+        note: 'سيتم احتساب وقت الحضور تلقائياً من الساعة 7:30 ص',
+        duplicate: 'لا يمكن إضافة دخول متأخر مرتين في يوم واحد'
+    },
+    early: {
+        type: 'early',
+        note: 'سيتم احتساب وقت الخروج تلقائياً إلى الساعة 2:30 م',
+        duplicate: 'لا يمكن إضافة خروج مبكر مرتين في يوم واحد'
+    }
+};
+
+const timeEditor = $('calc-time-editor');
+const timeHour = $('calc-hour');
+const timeMinute = $('calc-minute');
+const timePicker = $('calc-picker');
+const touchClock = window.matchMedia('(pointer: coarse)');
+
+function readTimeFromEditor() {
+    if (!/^\d{1,2}$/.test(timeHour.value) || !/^\d{0,2}$/.test(timeMinute.value)) return null;
+    const hour = Number(timeHour.value);
+    const minute = Number(timeMinute.value);
+    if (hour > 23 || minute > 59) return null;
+
+    // Hours 1–6 are afternoon when typed in the workday's 12-hour format.
+    const hour24 = hour >= 1 && hour <= 6 ? hour + 12 : hour;
+    return hour24 * 60 + minute;
+}
+
+function readPickerTime() {
+    return okTime(timePicker.value) ? toMin(timePicker.value) : null;
+}
+
+function syncCalcTime(time) {
+    const pickerValue = time === null ? '' : hhmm(time);
+    if (timePicker.value !== pickerValue) timePicker.value = pickerValue;
+    $('calc-time-display').textContent = time === null ? '0  :  00' : fmt12(time).replace(':', '  :  ');
+    updateTimeCalc();
+}
+
+function updateTimeFromEditor() {
+    syncCalcTime(readTimeFromEditor());
+}
+
+function readTimeCalc() {
+    const mode = CALC_MODES[$('calc-mode').value];
+    if (!mode) return { error: 'يرجى اختيار نوع السجل' };
+
+    const time = timePicker.type === 'time' && touchClock.matches ? readPickerTime() : readTimeFromEditor();
+    if (time === null) return { mode, error: 'يرجى إدخال وقت صحيح' };
+    if (mode.type === 'early' && time < DAY_START) {
+        return { mode, error: 'الوقت المسموح يبدأ من الساعة 7:30 صباحاً' };
+    }
+    if (time < DAY_START || time > DAY_END) {
+        return { mode, error: 'الوقت المسموح من 7:30 صباحاً حتى 2:30 مساءً' };
+    }
+
+    const start = mode.type === 'delay' ? DAY_START : time;
+    const end = mode.type === 'early' ? DAY_END : time;
+    if (start === end) {
+        const error = mode.type === 'delay'
+            ? 'وقت الدخول يجب أن يكون بعد 7:30 صباحاً'
+            : 'وقت الخروج يجب أن يكون قبل 2:30 مساءً';
+        return { mode, error };
+    }
+    return { mode, start, end };
+}
+
+function clearTimeCalc(keepMode = false) {
+    if (!keepMode) $('calc-mode').value = '';
+    clearField('calc-date');
+    timeHour.value = '';
+    timeMinute.value = '';
+    syncCalcTime(null);
 }
 
 function updateTimeCalc() {
-    const out = $('calc-out');
-    if (!out) return;
-    out.innerText = '00:00';
-    const mode = $('calc-mode') ? $('calc-mode').value : '';
-    const t = readTime('calc-in');
-    if (t === null) return;
-    let diff = null;
-    if (mode === 'late') diff = t - DAY_START;
-    else if (mode === 'early') diff = DAY_END - t;
-    if (diff !== null && diff >= 0) out.innerText = hhmm(diff);
+    const { mode, error, start, end } = readTimeCalc();
+    $('calc-note').textContent = mode?.note || '';
+    $('calc-out').value = error ? '00:00' : hhmm(end - start);
 }
 
 function render() {
@@ -128,7 +182,8 @@ function render() {
         const range = e.start && e.end
             ? `<span class="rng"><span dir="ltr">${fmt12(toMin(e.start))}</span> - <span dir="ltr">${fmt12(toMin(e.end))}</span></span>`
             : '<span>-</span>';
-        rows[e.type].push(`<div class="row lvl-${lvl}" data-i="${i}"><div class="row-bg">حذف</div><div class="row-in"><span>${e.date}</span>${range}<span>${hhmm(e.minutes)}</span></div></div>`);
+        const duration = hhmm(e.minutes).replace(/^0/, '');
+        rows[e.type].push(`<div class="row lvl-${lvl}" data-i="${i}"><div class="row-bg">حذف</div><div class="row-in"><span>${e.date}</span>${range}<span>${duration}</span></div></div>`);
     });
     ['delay', 'early', 'fp', 'abs'].forEach(t => {
         $(`${t}-body`).innerHTML = rows[t].reverse().join('');   // newest first
@@ -140,7 +195,8 @@ function render() {
 function showError(msg) {
     const errDiv = $('error-log');
     errDiv.innerText = msg;
-    setTimeout(() => errDiv.innerText = "", 3000);
+    clearTimeout(errorTimer);
+    errorTimer = setTimeout(() => errDiv.innerText = "", 3000);
 }
 
 // ===== Persistence (localStorage: stays on this device / browser) =====
@@ -195,41 +251,34 @@ function addEntry(entry) {
         return false;
     }
     entries.push(entry);
+    if (!saveLocal()) {
+        entries.pop();
+        showError("تعذّر حفظ البيانات في هذا المتصفح");
+        return false;
+    }
     render();
-    save();
     // The entry that uses up the available hours (7h) triggers a notice that stays until the OK button is pressed
     if (before < DIAL_FULL_AT && before + entry.minutes >= DIAL_FULL_AT) $('notice-overlay').hidden = false;
     return true;
 }
 
-function addLate() {
-    const b = readTime('d-time');
-    const date = $('d-date').value || fmtDate(new Date());   // no date chosen -> today
+function addFromCalculator(event) {
+    event.preventDefault();
+    const { mode, error, start, end } = readTimeCalc();
+    if (error) return showError(error);
 
-    if (b === null) return showError("يرجى إدخال وقت صحيح");
-    if (b < DAY_START || b > DAY_END) return showError("الوقت المسموح من 7:30 صباحاً حتى 2:30 مساءً");
-    if (b === DAY_START) return showError("وقت الدخول يجب أن يكون بعد 7:30 صباحاً");
-    if (isDayOff(date)) return showError("التاريخ يوافق يوم إجازة");
-    if (hasAbsence(date)) return showError("لا يمكن إضافة سجل لوجود سجل غياب في نفس اليوم");
-    if (entries.some(e => e.type === 'delay' && e.date === date)) return showError("لا يمكن إضافة دخول متأخر مرتين في يوم واحد");
-    if (addEntry({ type: 'delay', date, minutes: b - DAY_START, start: hhmm(DAY_START), end: hhmm(b) })) {
-        ['d-time', 'd-date'].forEach(clearField);   // inputs are empty again once the row is in the table
+    const date = $('calc-date').value || fmtDate(new Date());
+    const [year, month, day] = date.split('/').map(Number);
+    if (!okDate(date) || fmtDate(new Date(year, month - 1, day)) !== date) {
+        return showError("يرجى اختيار تاريخ صحيح");
     }
-}
-
-// Early departure: from 07:30 onwards, duration = end - start.
-function addEarly() {
-    const a = readTime('e-from'), b = readTime('e-to');
-    const date = $('e-date').value || fmtDate(new Date());   // no date chosen -> today
-
-    if (a === null || b === null) return showError("يرجى إدخال وقت صحيح");
-    if (a < DAY_START) return showError("الوقت المسموح يبدأ من الساعة 7:30 صباحاً");
-    if (b <= a) return showError("وقت النهاية يجب أن يكون بعد وقت البداية");
     if (isDayOff(date)) return showError("التاريخ يوافق يوم إجازة");
     if (hasAbsence(date)) return showError("لا يمكن إضافة سجل لوجود سجل غياب في نفس اليوم");
-    if (entries.some(e => e.type === 'early' && e.date === date)) return showError("لا يمكن إضافة خروج مبكر مرتين في يوم واحد");
-    if (addEntry({ type: 'early', date, minutes: b - a, start: hhmm(a), end: hhmm(b) })) {
-        ['e-from', 'e-to', 'e-date'].forEach(clearField);
+    if (entries.some(e => e.type === mode.type && e.date === date)) return showError(mode.duplicate);
+
+    if (addEntry({ type: mode.type, date, minutes: end - start, start: hhmm(start), end: hhmm(end) })) {
+        $('error-log').innerText = '';
+        clearTimeCalc(true);
     }
 }
 
@@ -287,7 +336,7 @@ function resetAll() {
     }
     disarmReset();
     entries = [];
-    ['d-time', 'd-date', 'e-from', 'e-to', 'e-date', 'f-kind', 'f-date', 'a-days', 'a-date'].forEach(clearField);
+    ['f-kind', 'f-date', 'a-days', 'a-date'].forEach(clearField);
     clearTimeCalc();
     $('month-sel').value = new Date().getMonth();
     render();
@@ -371,91 +420,96 @@ function shiftMonth(step) {
     renderCal();
 }
 
-// ===== Time wheel popup (12-hour dial: hours 1-12, minutes 00-59) =====
-const wheelH = $('w-h'), wheelM = $('w-m');
-
-function fillWheel(el, items) {
-    el.innerHTML = '<div class="sp"></div>' + items.map(t => `<div class="wi">${t}</div>`).join('') + '<div class="sp"></div>';
-}
-
-const wheelIndex = (el, max) => Math.max(0, Math.min(max, Math.round(el.scrollTop / ROW)));
-
-// Rows fade and shrink with distance from the centre; the big readout follows the wheels
-function paintWheel(el) {
-    const pos = el.scrollTop / ROW;
-    el.querySelectorAll('.wi').forEach((it, i) => {
-        const d = Math.min(Math.abs(i - pos), 3);
-        it.style.opacity = 1 - d * 0.3;
-        it.style.transform = `scale(${1 - d * 0.1})`;
-    });
-}
-
-function paintClock() {
-    paintWheel(wheelH);
-    paintWheel(wheelM);
-    $('clock-live').innerText = `${pad(wheelIndex(wheelH, 11) + 1)}:${pad(wheelIndex(wheelM, 59))}`;
-}
-
-function openClock(input) {
-    clockTarget = input;
-    const label = document.querySelector(`label[for="${input.id}"]`);
-    $('clock-title').innerText = label ? label.innerText : (input.dataset.title || '');
-    const min = input.dataset.min === undefined ? DAY_START : Number(input.dataset.min);   // empty -> 07:30
-    $('clock-overlay').hidden = false;
-    wheelH.scrollTop = ((Math.floor(min / 60) % 12 || 12) - 1) * ROW;
-    wheelM.scrollTop = (min % 60) * ROW;
-    paintClock();
-}
-
-function closeClock() { $('clock-overlay').hidden = true; }
-
-function confirmClock() {
-    const min = to24(wheelIndex(wheelH, 11) + 1) * 60 + wheelIndex(wheelM, 59);
-    clockTarget.dataset.min = min;
-    clockTarget.value = fmt12(min);
-    clockTarget.parentElement.classList.add('filled');
-    updateTimeCalc();
-    closeClock();
-}
-
 // ===== Init =====
 document.querySelectorAll('.date-field:not(.typed)').forEach(f =>
-    f.insertAdjacentHTML('beforeend', f.querySelector('.time-input') ? CLOCK_ICON : f.querySelector('select') ? CHEVRON_ICON : CAL_ICON));
+    f.insertAdjacentHTML('beforeend', f.classList.contains('time-field') ? CLOCK_ICON : f.querySelector('select') ? CHEVRON_ICON : CAL_ICON));
 
-document.querySelectorAll('.date-input, .time-input').forEach(el => {
-    const open = () => (el.classList.contains('time-input') ? openClock(el) : openCal(el));
+document.querySelectorAll('.date-input').forEach(el => {
+    const open = () => openCal(el);
     el.addEventListener('click', open);
     el.addEventListener('keydown', e => {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
     });
 });
 
-// Time calculator fields: same wheel popup, smaller fields
-document.querySelectorAll('.time-calc-input-wrap').forEach(w => w.insertAdjacentHTML('afterbegin', CLOCK_ICON));
-document.querySelectorAll('.time-calc-input').forEach(el => {
-    const open = () => openClock(el);
-    el.addEventListener('click', open);
-    el.addEventListener('keydown', e => {
-        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); }
-    });
-});
-$('btn-calc-reset').addEventListener('click', clearTimeCalc);
+$('calc-form').addEventListener('submit', addFromCalculator);
+$('btn-calc-reset').addEventListener('click', () => clearTimeCalc());
 $('calc-mode').addEventListener('change', updateTimeCalc);
-$('calc-in').addEventListener('change', updateTimeCalc);
+
+timePicker.parentElement.classList.toggle('native-time', timePicker.type === 'time');
+timePicker.min = hhmm(DAY_START);
+timePicker.max = hhmm(DAY_END);
+
+const timeDigits = value => toLatin(value).replace(/\D/g, '').slice(0, 2);
+const focusMinutes = () => {
+    timeMinute.focus();
+    timeMinute.select();
+};
+function setEditorTimeFromText(value, allowCompact = false) {
+    const text = toLatin(value).trim();
+    const match = /^(\d{1,2})\s*[:：]\s*(\d{1,2})$/.exec(text)
+        || (allowCompact && /^(\d{1,2})(\d{2})$/.exec(text));
+    if (!match) return false;
+
+    timeHour.value = String(Number(match[1]));
+    timeMinute.value = pad(Number(match[2]));
+    updateTimeFromEditor();
+    return true;
+}
+timeHour.addEventListener('input', () => {
+    if (setEditorTimeFromText(timeHour.value)) return;
+    const hasSeparator = /[:：]/.test(timeHour.value);
+    const digits = timeDigits(timeHour.value);
+    timeHour.value = digits ? String(Number(digits)) : '';
+    updateTimeFromEditor();
+    if (hasSeparator || digits.length === 2 || Number(digits) > 2) focusMinutes();
+});
+timeMinute.addEventListener('input', () => {
+    if (setEditorTimeFromText(timeMinute.value)) return;
+    timeMinute.value = timeDigits(timeMinute.value);
+    updateTimeFromEditor();
+});
+timeMinute.addEventListener('blur', () => {
+    if (timeMinute.value.length === 1) timeMinute.value = pad(Number(timeMinute.value));
+});
+timeEditor.addEventListener('click', event => {
+    if (event.target === timeHour || event.target === timeMinute) return;
+    timeHour.focus();
+    timeHour.select();
+});
+timeEditor.addEventListener('keydown', event => {
+    if (event.key === ':' || event.key === '：') {
+        event.preventDefault();
+        if (event.target === timeHour) focusMinutes();
+    }
+    if (event.target === timeMinute && event.key === 'Backspace' && !timeMinute.value) {
+        event.preventDefault();
+        timeHour.focus();
+        timeHour.select();
+    }
+});
+timeEditor.addEventListener('paste', event => {
+    if (setEditorTimeFromText(event.clipboardData.getData('text'), true)) event.preventDefault();
+});
+const readPicker = () => {
+    const time = readPickerTime();
+    if (time === null) {
+        timeHour.value = '';
+        timeMinute.value = '';
+    } else {
+        [timeHour.value, timeMinute.value] = fmt12(time).split(':');
+    }
+    syncCalcTime(time);
+};
+timePicker.addEventListener('input', readPicker);
+timePicker.addEventListener('change', readPicker);
 
 $('month-sel').innerHTML = MONTHS.map((m, i) => `<option value="${i}">${String(i + 1).padStart(2, '0')} ${m}</option>`).join('');
 $('month-sel').value = new Date().getMonth();
 $('month-sel').addEventListener('change', save);
 
-fillWheel(wheelH, Array.from({ length: 12 }, (_, i) => i + 1));
-fillWheel(wheelM, Array.from({ length: 60 }, (_, i) => pad(i)));
-[wheelH, wheelM].forEach(w => w.addEventListener('scroll', () => requestAnimationFrame(paintClock)));
-
-$('btn-add').addEventListener('click', addLate);
-$('btn-early').addEventListener('click', addEarly);
 $('btn-fp').addEventListener('click', addFp);
-document.querySelectorAll('.date-field select').forEach(sel =>
-    sel.addEventListener('change', () => sel.parentElement.classList.toggle('filled', !!sel.value)));
+$('f-kind').addEventListener('change', e => e.target.parentElement.classList.toggle('filled', !!e.target.value));
 $('btn-abs').addEventListener('click', addAbs);
 $('a-days').addEventListener('input', e => {   // days are typed: digits only, caption moves up once there is a value
     e.target.value = toLatin(e.target.value).replace(/\D/g, '');
@@ -471,11 +525,8 @@ $('cal-days').addEventListener('click', e => {
     const b = e.target.closest('.day');
     if (b) pickDate(b.dataset.v);
 });
-$('clock-ok').addEventListener('click', confirmClock);
-$('clock-clear').addEventListener('click', () => { clearField(clockTarget.id); updateTimeCalc(); closeClock(); });
 $('cal-overlay').addEventListener('click', e => { if (e.target === e.currentTarget) closeCal(); });
-$('clock-overlay').addEventListener('click', e => { if (e.target === e.currentTarget) closeClock(); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeCal(); closeClock(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeCal(); });
 
 const app = document.querySelector('.app');   // swipe covers both tables
 app.addEventListener('pointerdown', onSwipeStart);

@@ -1,8 +1,12 @@
 // Offline support for the attendance tracker: caches the static files only.
 // Entries live in the page's own storage (localStorage), so they are never touched here.
-const CACHE = 'attendance-1.1.5';   // change together with the version label to ship an update
-const SHELL = ['./', 'index.html', 'style.css', 'script.js', 'manifest.webmanifest',
-               'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png'];
+const VERSION = '1.2.0';
+const REVISION = `${VERSION}-r7`;
+const CACHE = `attendance-${REVISION}`;
+const SHELL = [
+    'index.html', `style.css?v=${REVISION}`, `script.js?v=${REVISION}`,
+    'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'
+];
 
 self.addEventListener('install', e => {
     e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
