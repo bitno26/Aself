@@ -1,15 +1,25 @@
 // Offline support for the attendance tracker: caches the static files only.
 // Entries live in the page's own storage (localStorage), so they are never touched here.
 const VERSION = '1.2.0';
-const REVISION = `${VERSION}-r7`;
+const REVISION = `${VERSION}-r8`;
 const CACHE = `attendance-${REVISION}`;
-const SHELL = [
-    'index.html', `style.css?v=${REVISION}`, `script.js?v=${REVISION}`,
+const PAGE = 'index.html';
+const SHELL = [PAGE, `style.css?v=${REVISION}`, `script.js?v=${REVISION}`];
+const INSTALL_ASSETS = [
     'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'
 ];
 
+async function prepareApp() {
+    const cache = await caches.open(CACHE);
+    const fromNetwork = path => new Request(new URL(path, self.location.href), { cache: 'reload' });
+    await cache.addAll(SHELL.map(fromNetwork));
+    // A missing icon or manifest must not prevent the app from updating.
+    await Promise.allSettled(INSTALL_ASSETS.map(path => cache.add(fromNetwork(path))));
+    await self.skipWaiting();
+}
+
 self.addEventListener('install', e => {
-    e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+    e.waitUntil(prepareApp());
 });
 
 self.addEventListener('activate', e => {
@@ -26,9 +36,12 @@ self.addEventListener('fetch', e => {
     const url = new URL(req.url);
     if (url.origin !== self.location.origin) return;
 
-    // Page loads: network first so updates arrive, the cached copy when offline
+    // Revalidate the document when the installed app is opened with a connection.
     if (req.mode === 'navigate') {
-        e.respondWith(fetch(req).catch(() => caches.match('index.html')));
+        e.respondWith(fetch(req, { cache: 'no-cache' }).catch(async () => {
+            const cache = await caches.open(CACHE);
+            return await cache.match(PAGE) || Response.error();
+        }));
         return;
     }
     // Everything else: network first so updates arrive immediately, the cached copy when offline
