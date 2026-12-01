@@ -366,13 +366,24 @@ function onSwipeStart(e) {
     if (!row || drag || removing || e.button !== 0) return;
     const inner = row.querySelector('.row-in');
     inner.style.transition = 'none';
-    drag = { row, inner, x0: e.clientX, id: e.pointerId, dx: 0 };
+    drag = { row, inner, x0: e.clientX, y0: e.clientY, id: e.pointerId, dx: 0, started: false };
     try { row.setPointerCapture(e.pointerId); } catch (err) {}
 }
 
 function onSwipeMove(e) {
     if (!drag || e.pointerId !== drag.id) return;
-    drag.dx = Math.min(0, e.clientX - drag.x0);   // leftwards only
+    const dx = e.clientX - drag.x0;
+    if (!drag.started) {
+        const dy = Math.abs(e.clientY - drag.y0);
+        if (Math.max(Math.abs(dx), dy) < 10) return;
+        if (dx >= 0 || -dx <= dy) {
+            drag.inner.style.transition = '';
+            drag = null;
+            return;
+        }
+        drag.started = true;
+    }
+    drag.dx = Math.min(0, dx);
     drag.inner.style.transform = `translateX(${drag.dx}px)`;
     drag.row.classList.toggle('ready', -drag.dx >= drag.row.offsetWidth * SWIPE_RATIO);
 }
@@ -566,3 +577,88 @@ if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
         .then(reg => reg.update())
         .catch(() => {}));
 }
+
+function hasUnfinishedWork() {
+    const fields = ['calc-hour', 'calc-minute', 'calc-picker', 'calc-date', 'f-kind', 'a-days'];
+    return fields.some(id => $(id).value)
+        || resetTimer !== null || drag !== null || removing
+        || !$('cal-overlay').hidden || !$('notice-overlay').hidden;
+}
+
+function enableAppUpdates() {
+    const versionPattern = /^\d+\.\d+\.\d+-r\d+$/;
+    const revision = document.querySelector('meta[name="app-revision"]')?.content
+        || new URL(document.currentScript.src).searchParams.get('v');
+    if (!versionPattern.test(revision)) return;
+    const checkUrl = new URL('index.html', location.href);
+    checkUrl.searchParams.set('check-app-update', '1');
+    const button = $('btn-update');
+    const status = $('update-status');
+    const versions = new Intl.Collator('en', { numeric: true });
+    const report = message => { if (status) status.textContent = message; };
+    let checking = false;
+    let lastCheck = 0;
+
+    async function checkForUpdate(manual = false) {
+        if (checking || (!manual && Date.now() - lastCheck < 15000)) return;
+        if (!navigator.onLine) {
+            if (manual) report('اتصل بالإنترنت للتحقق من التحديث.');
+            return;
+        }
+
+        lastCheck = Date.now();
+        checking = true;
+        if (button) button.disabled = true;
+        if (manual) report('جارٍ التحقق من التحديث…');
+        const connection = new AbortController();
+        const timeout = setTimeout(() => connection.abort(), 8000);
+        try {
+            const response = await fetch(checkUrl, { cache: 'no-store', signal: connection.signal });
+            if (!response.ok) throw new Error('Update check failed');
+            const latestPage = new DOMParser().parseFromString(await response.text(), 'text/html');
+            const latest = latestPage.querySelector('meta[name="app-revision"]')?.content;
+            if (!versionPattern.test(latest)) throw new Error('Invalid app revision');
+            if (versions.compare(latest, revision) <= 0) {
+                report(manual ? 'أنت تستخدم أحدث نسخة.' : '');
+                return;
+            }
+
+            if (hasUnfinishedWork()) {
+                report('يتوفر تحديث. أكمل الإدخال الحالي ثم اضغط «تحديث التطبيق».');
+                return;
+            }
+            if (document.visibilityState !== 'visible') return;
+
+            const nextPage = new URL(location.href);
+            if (nextPage.searchParams.get('app-update') === latest && !manual) {
+                report('يتوفر تحديث. اضغط «تحديث التطبيق» لإعادة المحاولة.');
+                return;
+            }
+            nextPage.searchParams.set('app-update', latest);
+            location.replace(nextPage.href);
+        } catch {
+            if (manual) report('تعذّر التحقق من التحديث. حاول مرة أخرى.');
+        } finally {
+            clearTimeout(timeout);
+            checking = false;
+            if (button) button.disabled = false;
+        }
+    }
+
+    const checkVisiblePage = () => {
+        if (document.visibilityState === 'visible') checkForUpdate();
+    };
+    if (button) {
+        button.hidden = false;
+        button.addEventListener('click', () => checkForUpdate(true));
+    }
+    window.addEventListener('pageshow', checkVisiblePage);
+    window.addEventListener('online', () => {
+        lastCheck = 0;
+        checkVisiblePage();
+    });
+    window.addEventListener('focus', checkVisiblePage);
+    document.addEventListener('visibilitychange', checkVisiblePage);
+}
+
+if (location.protocol.startsWith('http')) enableAppUpdates();

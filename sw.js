@@ -1,20 +1,21 @@
 // Offline support for the attendance tracker: caches the static files only.
 // Entries live in the page's own storage (localStorage), so they are never touched here.
 const VERSION = '1.2.0';
-const REVISION = `${VERSION}-r9`;
+const REVISION = `${VERSION}-r10`;
 const CACHE = `attendance-${REVISION}`;
 const PAGE = 'index.html';
 const SHELL = [PAGE, `style.css?v=${REVISION}`, `script.js?v=${REVISION}`];
-const INSTALL_ASSETS = [
-    'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'
-];
+const PAGE_URL = new URL(PAGE, self.location.href);
 
 async function prepareApp() {
     const cache = await caches.open(CACHE);
     const fromNetwork = path => new Request(new URL(path, self.location.href), { cache: 'reload' });
     await cache.addAll(SHELL.map(fromNetwork));
-    // A missing icon or manifest must not prevent the app from updating.
-    await Promise.allSettled(INSTALL_ASSETS.map(path => cache.add(fromNetwork(path))));
+    const document = await cache.match(PAGE_URL.href);
+    if (!document || !(await document.text()).includes(`<meta name="app-revision" content="${REVISION}">`)) {
+        await caches.delete(CACHE);
+        throw new Error('The new app document has not reached the server yet.');
+    }
     await self.skipWaiting();
 }
 
@@ -35,10 +36,12 @@ self.addEventListener('fetch', e => {
     if (req.method !== 'GET') return;
     const url = new URL(req.url);
     if (url.origin !== self.location.origin) return;
+    if (url.pathname === PAGE_URL.pathname && url.searchParams.has('check-app-update')) return;
 
     // Revalidate the document when the installed app is opened with a connection.
     if (req.mode === 'navigate') {
-        e.respondWith(fetch(req, { cache: 'no-cache' }).catch(async () => {
+        const cacheMode = url.searchParams.has('app-update') ? 'reload' : 'no-cache';
+        e.respondWith(fetch(req, { cache: cacheMode }).catch(async () => {
             const cache = await caches.open(CACHE);
             return await cache.match(PAGE) || Response.error();
         }));

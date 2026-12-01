@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#102e2a">
+<meta name="app-revision" content="1.2.0-r10">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="32x32" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAMAAABEpIrGAAAASFBMVEXE/tq8+NK59M+48s638c2178u07cqz7cqz7cmv6MWVyqxfindDalw2Wk8vU0kSMCwSMCsRMCsRLysQLioLKCUJJSMIJSIHJCJDrn6WAAABAklEQVR42s2TwZKEIAxESSKYhCCroP7/ny7uOlPOyNZepw+58KoDneDKP3IfBiz51NIF8lLXU3XJdyCvdXqqbvkdyHvSQDQ0EQVNe34F8po8BGYmaiUApYfHCSxVQZjdoOods4C+tpjrNIYxQDSzFMEz+6nOFyCvU7Nu56IqZsCMjx4XwEVzLkbnLDq5AwN7Ew8xQpAUOg4DqZEcDgFNkfoAtxIF+sDRghghqqS/Lzm0LI420gMYzARRouHNoQUVArc3pCMo/Alq/epFPapyL+qSt0QtP2HE0EDA5ziv4/aISNSKv4/78ChTOjWVPXdWrtR9+9Vacndp58fSzh/8s7r6BlVyPqyizCQBAAAAAElFTkSuQmCC">
 <link rel="apple-touch-icon" sizes="192x192" href="icons/icon-192.png">
@@ -12,7 +13,7 @@
 <meta name="apple-mobile-web-app-title" content="الحضور">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <title>سجل متابعة الحضور</title>
-<link rel="stylesheet" href="style.css?v=1.2.0-r9">
+<link rel="stylesheet" href="style.css?v=1.2.0-r10">
 </head>
 <body>
 
@@ -136,6 +137,8 @@
     </div>
 
     <footer class="app-footer">
+        <button type="button" class="btn-update" id="btn-update" hidden>تحديث التطبيق</button>
+        <p class="update-status" id="update-status" role="status"></p>
         <div class="version">Version 1.2.0</div>
     </footer>
 </main>
@@ -163,7 +166,7 @@
     </div>
 </div>
 
-<script src="script.js?v=1.2.0-r9"></script>
+<script src="script.js?v=1.2.0-r10"></script>
 
 </body>
 </html>
