@@ -1,7 +1,7 @@
 // Offline support for the attendance tracker: caches the static files only.
 // Entries live in the page's own storage (localStorage), so they are never touched here.
 const VERSION = '1.2.0';
-const REVISION = `${VERSION}-r8`;
+const REVISION = `${VERSION}-r9`;
 const CACHE = `attendance-${REVISION}`;
 const PAGE = 'index.html';
 const SHELL = [PAGE, `style.css?v=${REVISION}`, `script.js?v=${REVISION}`];

@@ -6,6 +6,7 @@ const DAY_START = 7 * 60 + 30;   // a late entry always starts at 07:30 ...
 const DAY_END = 14 * 60 + 30;    // ... and must end by 14:30
 const KEY = 'delay-log-v1';
 const MAX_FP = 5;                // forgotten-fingerprint requests allowed
+const FP_LIMIT_MESSAGE = `لا يمكن تقديم أكثر من ${MAX_FP} طلبات في الشهر`;
 const MAX_ABS = 31;              // longest absence (working days) accepted in one record
 const KINDS = ['حضور', 'انصراف'];   // movement types
 const DAYS_OFF = [5, 6];         // Friday, Saturday
@@ -132,15 +133,26 @@ function readTimeCalc() {
 
 function clearTimeCalc(keepMode = false) {
     if (!keepMode) $('calc-mode').value = '';
-    clearField('calc-date');
+    ['calc-date', 'f-kind', 'a-days'].forEach(clearField);
     timeHour.value = '';
     timeMinute.value = '';
+    updateCalcMode();
     syncCalcTime(null);
 }
 
+function updateCalcMode() {
+    const mode = $('calc-mode').value;
+    const fingerprint = mode === 'fp';
+    const absence = mode === 'abs';
+    $('calc-fp-field').hidden = !fingerprint;
+    $('calc-abs-field').hidden = !absence;
+    $('calc-time-field').hidden = fingerprint || absence;
+    $('calc-result').hidden = fingerprint || absence;
+    $('calc-note').textContent = fingerprint ? FP_LIMIT_MESSAGE : CALC_MODES[mode]?.note || '';
+}
+
 function updateTimeCalc() {
-    const { mode, error, start, end } = readTimeCalc();
-    $('calc-note').textContent = mode?.note || '';
+    const { error, start, end } = readTimeCalc();
     $('calc-out').value = error ? '00:00' : hhmm(end - start);
 }
 
@@ -246,7 +258,7 @@ function save() {
 // ===== Actions =====
 function addEntry(entry) {
     const before = sumMinutes();
-    if (TOTAL_MIN - before - entry.minutes < 0) {
+    if (entry.minutes > 0 && before + entry.minutes > TOTAL_MIN) {
         showError("خطأ: الساعات المتبقية لا تكفي");
         return false;
     }
@@ -264,56 +276,62 @@ function addEntry(entry) {
 
 function addFromCalculator(event) {
     event.preventDefault();
-    const { mode, error, start, end } = readTimeCalc();
-    if (error) return showError(error);
+    const mode = $('calc-mode').value;
+    if (!mode) return showError('يرجى اختيار نوع السجل');
 
     const date = $('calc-date').value || fmtDate(new Date());
     const [year, month, day] = date.split('/').map(Number);
     if (!okDate(date) || fmtDate(new Date(year, month - 1, day)) !== date) {
         return showError("يرجى اختيار تاريخ صحيح");
     }
-    if (isDayOff(date)) return showError("التاريخ يوافق يوم إجازة");
-    if (hasAbsence(date)) return showError("لا يمكن إضافة سجل لوجود سجل غياب في نفس اليوم");
-    if (entries.some(e => e.type === mode.type && e.date === date)) return showError(mode.duplicate);
 
-    if (addEntry({ type: mode.type, date, minutes: end - start, start: hhmm(start), end: hhmm(end) })) {
+    let added;
+    switch (mode) {
+        case 'fp': added = addFp(date); break;
+        case 'abs': added = addAbs(date); break;
+        default: added = addTimeEntry(date);
+    }
+    if (added) {
         $('error-log').innerText = '';
         clearTimeCalc(true);
     }
 }
 
-// Forgotten fingerprint: only logged in its own table, never touches the time dials
-function addFp() {
-    const kind = $('f-kind').value;
-    const date = $('f-date').value || fmtDate(new Date());   // no date chosen -> today
+function addTimeEntry(date) {
+    const { mode, error, start, end } = readTimeCalc();
+    if (error) return showError(error);
 
-    if (!kind) return showError("يرجى اختيار نوع الحركة");
-    if (entries.filter(e => e.type === 'fp').length >= MAX_FP) return showError("لا يمكن تقديم أكثر من 5 طلبات في الشهر");
+    if (isDayOff(date)) return showError("التاريخ يوافق يوم إجازة");
+    if (hasAbsence(date)) return showError("لا يمكن إضافة سجل لوجود سجل غياب في نفس اليوم");
+    if (entries.some(e => e.type === mode.type && e.date === date)) return showError(mode.duplicate);
+
+    return addEntry({ type: mode.type, date, minutes: end - start, start: hhmm(start), end: hhmm(end) });
+}
+
+// Forgotten fingerprint: only logged in its own table, never touches the time dials
+function addFp(date) {
+    const kind = $('f-kind').value;
+
+    if (!KINDS.includes(kind)) return showError("يرجى اختيار نوع الحركة");
+    if (entries.filter(e => e.type === 'fp').length >= MAX_FP) return showError(FP_LIMIT_MESSAGE);
     if (isDayOff(date)) return showError("التاريخ يوافق يوم إجازة");
     if (hasAbsence(date)) return showError("لا يمكن إضافة سجل لوجود سجل غياب في نفس اليوم");
     if (kind === 'حضور' && entries.some(e => e.type === 'delay' && e.date === date)) return showError("لا يمكن تسجيل نسيان بصمة حضور لوجود سجل حضور متأخر");
     if (kind === 'انصراف' && entries.some(e => e.type === 'early' && e.date === date)) return showError("لا يمكن تسجيل نسيان بصمة انصراف لوجود سجل خروج مبكر");
     if (entries.some(e => e.type === 'fp' && e.date === date && e.kind === kind)) return showError("لا يمكن إضافة نفس نوع الحركة مرتين في يوم واحد");
-    entries.push({ type: 'fp', date, kind, minutes: 0 });
-    render();
-    save();
-    ['f-kind', 'f-date'].forEach(clearField);
+    return addEntry({ type: 'fp', date, kind, minutes: 0 });
 }
 
 // Absence: n working days from the chosen date; logged only, never touches the time dials
-function addAbs() {
+function addAbs(date) {
     const days = Number(toLatin($('a-days').value));
-    const date = $('a-date').value || fmtDate(new Date());   // no date chosen -> today
 
     if (!Number.isInteger(days) || days < 1 || days > MAX_ABS) return showError("عدد الأيام غير صحيح");
     if (isDayOff(date)) return showError("التاريخ يوافق يوم إجازة");
     const end = absenceEnd(date, days);
     const clash = entries.some(e => (e.type === 'abs' ? e.date <= end && e.end >= date : e.date >= date && e.date <= end));
     if (clash) return showError("لا يمكن تسجيل غياب لوجود سجل سابق في نفس اليوم");
-    entries.push({ type: 'abs', date, end, days, minutes: 0 });
-    render();
-    save();
-    ['a-days', 'a-date'].forEach(clearField);
+    return addEntry({ type: 'abs', date, end, days, minutes: 0 });
 }
 
 // Two-tap confirmation (window.confirm is unreliable in embedded views)
@@ -336,7 +354,6 @@ function resetAll() {
     }
     disarmReset();
     entries = [];
-    ['f-kind', 'f-date', 'a-days', 'a-date'].forEach(clearField);
     clearTimeCalc();
     $('month-sel').value = new Date().getMonth();
     render();
@@ -434,7 +451,10 @@ document.querySelectorAll('.date-input').forEach(el => {
 
 $('calc-form').addEventListener('submit', addFromCalculator);
 $('btn-calc-reset').addEventListener('click', () => clearTimeCalc());
-$('calc-mode').addEventListener('change', updateTimeCalc);
+$('calc-mode').addEventListener('change', () => {
+    updateCalcMode();
+    updateTimeCalc();
+});
 
 timePicker.parentElement.classList.toggle('native-time', timePicker.type === 'time');
 timePicker.min = hhmm(DAY_START);
@@ -508,9 +528,7 @@ $('month-sel').innerHTML = MONTHS.map((m, i) => `<option value="${i}">${String(i
 $('month-sel').value = new Date().getMonth();
 $('month-sel').addEventListener('change', save);
 
-$('btn-fp').addEventListener('click', addFp);
 $('f-kind').addEventListener('change', e => e.target.parentElement.classList.toggle('filled', !!e.target.value));
-$('btn-abs').addEventListener('click', addAbs);
 $('a-days').addEventListener('input', e => {   // days are typed: digits only, caption moves up once there is a value
     e.target.value = toLatin(e.target.value).replace(/\D/g, '');
     e.target.parentElement.classList.toggle('filled', !!e.target.value);

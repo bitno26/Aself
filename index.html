@@ -12,7 +12,7 @@
 <meta name="apple-mobile-web-app-title" content="الحضور">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <title>سجل متابعة الحضور</title>
-<link rel="stylesheet" href="style.css?v=1.2.0-r8">
+<link rel="stylesheet" href="style.css?v=1.2.0-r9">
 </head>
 <body>
 
@@ -52,9 +52,11 @@
                         <option value="">اختر نوع السجل</option>
                         <option value="late">حضور متأخر</option>
                         <option value="early">خروج مبكر</option>
+                        <option value="fp">نسيان بصمة</option>
+                        <option value="abs">الغياب</option>
                     </select>
                 </div>
-                <div class="date-field time-field">
+                <div class="date-field time-field" id="calc-time-field">
                     <span class="cap" id="cap-calc-time">الوقت</span>
                     <div class="time-editor" id="calc-time-editor" dir="ltr" role="group" aria-labelledby="cap-calc-time">
                         <input type="text" id="calc-hour" inputmode="numeric" placeholder="0" autocomplete="off" aria-label="الساعة">
@@ -64,8 +66,20 @@
                     <span class="time-display" id="calc-time-display" dir="ltr" aria-hidden="true">0  :  00</span>
                     <input type="time" id="calc-picker" class="time-picker" step="60" aria-labelledby="cap-calc-time">
                 </div>
+                <div class="date-field kind" id="calc-fp-field" hidden>
+                    <span class="cap" id="cap-f-kind">نوع الحركة</span>
+                    <select id="f-kind" aria-labelledby="cap-f-kind">
+                        <option value="" hidden selected></option>
+                        <option value="حضور">حضور</option>
+                        <option value="انصراف">انصراف</option>
+                    </select>
+                </div>
+                <div class="date-field typed" id="calc-abs-field" hidden>
+                    <span class="cap" id="cap-a-days">عدد الأيام</span>
+                    <input type="text" id="a-days" class="num-input" inputmode="numeric" maxlength="2" autocomplete="off" aria-labelledby="cap-a-days">
+                </div>
                 <div class="date-field"><span class="cap" id="cap-calc-date">التاريخ</span><input type="text" id="calc-date" class="date-input" readonly dir="ltr" aria-labelledby="cap-calc-date"></div>
-                <div class="calc-result">
+                <div class="calc-result" id="calc-result">
                     <label for="calc-out">المدة المحتسبة</label>
                     <output id="calc-out" for="calc-mode calc-hour calc-minute calc-picker" dir="ltr">00:00</output>
                 </div>
@@ -101,12 +115,6 @@
 
             <section class="panel fingerprint-panel">
                 <h2>نسيان بصمة</h2>
-                <div class="fields">
-                    <div class="date-field kind"><span class="cap" id="cap-f-kind">نوع الحركة</span><select id="f-kind" aria-labelledby="cap-f-kind"><option value="" hidden selected></option><option value="حضور">حضور</option><option value="انصراف">انصراف</option></select></div>
-                    <div class="date-field"><span class="cap" id="cap-f-date">التاريخ</span><input type="text" id="f-date" class="date-input" readonly dir="ltr" aria-labelledby="cap-f-date"></div>
-                    <p class="hintline wide">لا يمكن تقديم أكثر من 4 طلبات في الشهر</p>
-                    <button class="btn-add" id="btn-fp">إضافة</button>
-                </div>
                 <div class="table-container">
                     <div class="thead two"><span>التاريخ</span><span>نوع الحركة</span></div>
                     <div id="fp-body"></div>
@@ -117,11 +125,6 @@
 
             <section class="panel absence-panel">
                 <h2>الغياب</h2>
-                <div class="fields">
-                    <div class="date-field typed"><span class="cap" id="cap-a-days">عدد الأيام</span><input type="text" id="a-days" class="num-input" inputmode="numeric" maxlength="2" autocomplete="off" aria-labelledby="cap-a-days"></div>
-                    <div class="date-field"><span class="cap" id="cap-a-date">التاريخ</span><input type="text" id="a-date" class="date-input" readonly dir="ltr" aria-labelledby="cap-a-date"></div>
-                    <button class="btn-add" id="btn-abs">إضافة</button>
-                </div>
                 <div class="table-container">
                     <div class="thead abs"><span>التاريخ</span><span>العدد</span></div>
                     <div id="abs-body"></div>
@@ -160,7 +163,7 @@
     </div>
 </div>
 
-<script src="script.js?v=1.2.0-r8"></script>
+<script src="script.js?v=1.2.0-r9"></script>
 
 </body>
 </html>
